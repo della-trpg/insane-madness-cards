@@ -1,0 +1,62 @@
+# =====================================================================
+# Supabase 깨우기 (무료 플랜 7일 비활성 일시정지 방지)
+# ---------------------------------------------------------------------
+# - 매일 두 번 Supabase 데이터베이스에 가벼운 읽기 요청을 보냅니다.
+# - GitHub는 60일 동안 저장소에 변경이 없으면 예약 작업을 멈추므로,
+#   마지막 변경이 40일 넘게 지났을 때만 날짜 기록 파일을 자동으로 갱신합니다.
+# - Actions 탭에서 "Run workflow" 버튼으로 바로 실행해 볼 수 있습니다.
+# =====================================================================
+name: Supabase 깨우기
+
+on:
+  schedule:
+    # 매일 한국 시간 오전 9시 17분, 오후 9시 17분 (GitHub는 세계 표준시 기준이라 9시간 빠르게 적음)
+    - cron: '17 0,12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 데이터베이스에 가벼운 요청 보내기
+        env:
+          SUPABASE_URL: https://zahuloavitkzbeykpvig.supabase.co
+          # 사이트 app.js 에 들어 있는 것과 같은 공개 키 (비밀 키 아님)
+          SUPABASE_KEY: sb_publishable_x7GP6lnHX7uA39dXoHObQA_JJdcbNTk
+        run: |
+          for attempt in 1 2 3; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+              "$SUPABASE_URL/rest/v1/cards?select=id&limit=1" \
+              -H "apikey: $SUPABASE_KEY")
+            echo "시도 $attempt: 응답 코드 $code"
+            if [ "$code" = "200" ]; then
+              echo "정상입니다."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::Supabase가 응답하지 않아요. 대시보드에서 프로젝트가 일시정지됐는지 확인하세요."
+          exit 1
+
+      - name: 저장소 가져오기
+        uses: actions/checkout@v4
+
+      - name: GitHub 60일 자동 중지 방지 (필요할 때만 기록 갱신)
+        run: |
+          last=$(git log -1 --format=%ct)
+          now=$(date +%s)
+          days=$(( (now - last) / 86400 ))
+          echo "마지막 변경 이후 ${days}일 지났어요."
+          if [ "$days" -lt 40 ]; then
+            echo "아직 괜찮아요. 아무것도 바꾸지 않아요."
+            exit 0
+          fi
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > .github/last-keepalive.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/last-keepalive.txt
+          git commit -m "자동 기록: 예약 작업 유지"
+          git push
